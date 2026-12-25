@@ -1,0 +1,23 @@
+{
+  "schemaVersion": 3,
+  "payloads": [
+    {
+      "payloadId": "pa3q-S9380ZCS3AYDF",
+      "displayName": "TEST BUILD: Galaxy S25 Ultra China | Kernel 6.6.30 (S9380ZCS3AYDF)",
+      "models": [
+        "SM-S9380"
+      ],
+      "kernelVersions": [
+        "6.6.30"
+      ],
+      "exploit": {
+        "url": "bundled://pa3q-S9380ZCS3AYDF/cve-2026-43499-app.so",
+        "size": 130432
+      },
+      "kernelsu": {
+        "url": "bundled://pa3q-S9380ZCS3AYDF/ksud-s25u-kdp",
+        "size": 6407096
+      }
+    }
+  ]
+}

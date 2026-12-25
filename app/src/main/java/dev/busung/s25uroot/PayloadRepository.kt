@@ -17,12 +17,26 @@ data class VerifiedPayloads(
 
 class PayloadRepository(private val context: Context) {
     fun loadTargets(): List<TargetProfile> {
-        val commit = resolveMainCommit()
-        val manifestBytes = downloadBytes(rawUrl(commit, "support/targets-v3.json"), MAX_MANIFEST_BYTES)
-        return SupportManifest.parse(manifestBytes).targets.map { profile -> profile.copy(
-            exploit = profile.exploit.copy(url = pinArtifactUrl(profile.exploit.url, commit)),
-            kernelSu = profile.kernelSu.copy(url = pinArtifactUrl(profile.kernelSu.url, commit)),
-        ) }
+        val bundled = loadBundledTestProfiles()
+        val remote = try {
+            val commit = resolveMainCommit()
+            val manifestBytes = downloadBytes(rawUrl(commit, "support/targets-v3.json"), MAX_MANIFEST_BYTES)
+            SupportManifest.parse(manifestBytes).targets.map { profile -> profile.copy(
+                exploit = profile.exploit.copy(url = pinArtifactUrl(profile.exploit.url, commit)),
+                kernelSu = profile.kernelSu.copy(url = pinArtifactUrl(profile.kernelSu.url, commit)),
+            ) }
+        } catch (error: Throwable) {
+            if (bundled.isEmpty()) throw error
+            emptyList()
+        }
+        return bundled + remote
+    }
+
+    private fun loadBundledTestProfiles(): List<TargetProfile> = try {
+        val bytes = context.assets.open(BUNDLED_TEST_MANIFEST).use { it.readBytes() }
+        SupportManifest.parse(bytes).targets
+    } catch (_: Throwable) {
+        emptyList()
     }
 
     fun resolveTarget(snapshot: DeviceSnapshot): TargetProfile = loadTargets()
@@ -35,21 +49,79 @@ class PayloadRepository(private val context: Context) {
 
     fun download(profile: TargetProfile, onProgress: (String) -> Unit): VerifiedPayloads {
         val directory = File(context.filesDir, "payloads/${profile.profileId}").apply { mkdirs() }
-        val exploit = downloadArtifact(
-            profile.exploit,
-            File(directory, "cve-2026-43499-app.so"),
-            context.getString(R.string.artifact_exploit),
-            onProgress,
-        )
-        val kernelSu = downloadArtifact(
-            profile.kernelSu,
-            File(directory, "ksud-s25u-kdp"),
-            context.getString(R.string.artifact_kernelsu),
-            onProgress,
-        )
+        val bundledDir = if (bundledProfileIds().contains(profile.profileId)) {
+            "test-profiles/${profile.profileId}"
+        } else {
+            null
+        }
+        val exploit = if (bundledDir != null) {
+            copyBundledArtifact(
+                "$bundledDir/cve-2026-43499-app.so",
+                File(directory, "cve-2026-43499-app.so"),
+                profile.exploit.size,
+                context.getString(R.string.artifact_exploit),
+                onProgress,
+            )
+        } else {
+            downloadArtifact(
+                profile.exploit,
+                File(directory, "cve-2026-43499-app.so"),
+                context.getString(R.string.artifact_exploit),
+                onProgress,
+            )
+        }
+        val kernelSu = if (bundledDir != null) {
+            copyBundledArtifact(
+                "$bundledDir/ksud-s25u-kdp",
+                File(directory, "ksud-s25u-kdp"),
+                profile.kernelSu.size,
+                context.getString(R.string.artifact_kernelsu),
+                onProgress,
+            )
+        } else {
+            downloadArtifact(
+                profile.kernelSu,
+                File(directory, "ksud-s25u-kdp"),
+                context.getString(R.string.artifact_kernelsu),
+                onProgress,
+            )
+        }
         Os.chmod(exploit.absolutePath, 0b100100100)
         Os.chmod(kernelSu.absolutePath, 0b100100100)
         return VerifiedPayloads(profile, exploit, kernelSu)
+    }
+
+    private fun bundledProfileIds(): Set<String> =
+        loadBundledTestProfiles().map { it.profileId }.toSet()
+
+    private fun copyBundledArtifact(
+        assetPath: String,
+        destination: File,
+        expectedSize: Long,
+        label: String,
+        onProgress: (String) -> Unit,
+    ): File {
+        onProgress(context.getString(R.string.repo_downloading, label))
+        val temporary = File(destination.parentFile, "${destination.name}.part")
+        var total = 0L
+        context.assets.open(assetPath).use { input ->
+            FileOutputStream(temporary).use { output ->
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    require(total <= expectedSize) { context.getString(R.string.repo_size_exceeded, label) }
+                    output.write(buffer, 0, count)
+                }
+                output.fd.sync()
+            }
+        }
+        require(total == expectedSize) { context.getString(R.string.repo_incomplete, label) }
+        if (destination.exists()) destination.delete()
+        require(temporary.renameTo(destination)) { context.getString(R.string.repo_finalize_failed, label) }
+        onProgress(context.getString(R.string.repo_verified, label))
+        return destination
     }
 
     private fun downloadArtifact(
@@ -143,5 +215,6 @@ class PayloadRepository(private val context: Context) {
         private const val MUTABLE_RAW_PREFIX = "$RAW_REPOSITORY/main/"
         private const val MAX_COMMIT_RESPONSE_BYTES = 16 * 1024
         private const val MAX_MANIFEST_BYTES = 256 * 1024
+        private const val BUNDLED_TEST_MANIFEST = "test-profiles/targets-v3.json"
     }
 }
