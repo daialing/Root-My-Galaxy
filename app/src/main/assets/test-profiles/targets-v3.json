@@ -12,11 +12,11 @@
       ],
       "exploit": {
         "url": "bundled://pa3q-S9380ZCS3AYDF/cve-2026-43499-app.so",
-        "size": 130576
+        "size": 130952
       },
       "kernelsu": {
         "url": "bundled://pa3q-S9380ZCS3AYDF/ksud-s25u-kdp",
-        "size": 6196728
+        "size": 6197272
       }
     }
   ]
